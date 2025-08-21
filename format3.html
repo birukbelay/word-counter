@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Format & Count Words (Preserve Links)</title>
+    <style>
+      :root {
+        --border: #ccc;
+        --muted: #777;
+      }
+      body {
+        display: flex;
+        gap: 20px;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      #container {
+        flex: 3;
+      }
+      #sidebar {
+        flex: 1;
+        border-left: 2px solid var(--border);
+        padding-left: 15px;
+      }
+      .highlight {
+        background-color: yellow;
+      }
+      .selected {
+        background-color: lightblue;
+        cursor: pointer;
+      }
+      #sidebar label,
+      #sidebar input {
+        display: block;
+        margin-bottom: 10px;
+      }
+      #formatButton {
+        display: block;
+        margin: 10px auto;
+      }
+      #outputText ol {
+        margin: 10px 0;
+        padding-left: 20px;
+      }
+      #outputText li {
+        margin-bottom: 5px;
+      }
+
+      /* Contenteditable input area */
+      #inputArea {
+        min-height: 180px;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        outline: none;
+        white-space: pre-wrap;
+      }
+      #inputArea:empty:before {
+        content: attr(data-placeholder);
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="container">
+      <h3>Enter / Paste Text (links preserved):</h3>
+      <div
+        id="inputArea"
+        contenteditable="true"
+        data-placeholder="Paste rich text here (Ctrl/Cmd+V). Links will be kept."
+      ></div>
+      <br />
+      <button id="formatButton" onclick="formatText()">Format Text</button>
+      <h3>Formatted Text:</h3>
+      <div id="outputText"></div>
+    </div>
+    <div id="sidebar">
+      <h3>Repeated Words:</h3>
+      <label for="minLength">Min Word Length:</label>
+      <input
+        type="number"
+        id="minLength"
+        value="3"
+        min="1"
+        max="10"
+        onchange="formatText()"
+      />
+      <label for="minRepetitions">Min Repetitions:</label>
+      <input
+        type="number"
+        id="minRepetitions"
+        value="2"
+        min="1"
+        max="50"
+        onchange="formatText()"
+      />
+      <label for="excludeWords">Exclude Words (comma-separated):</label>
+      <input
+        type="text"
+        id="excludeWords"
+        value="the,thy,and"
+        placeholder="e.g. word1,word2,word3"
+        onchange="formatText()"
+      />
+      <h3>H-Numbers:</h3>
+      <ul id="hNumberList"></ul>
+      <h3>All Words:</h3>
+      <ul id="wordList"></ul>
+    </div>
+
+    <script>
+      const DEFAULT_EXCLUDE_WORDS = ["the", "thy", "and", "h8799", "h8798"];
+
+      const inputArea = document.getElementById("inputArea");
+      inputArea.addEventListener("paste", (e) => {
+        e.preventDefault();
+        const html = (e.clipboardData || window.clipboardData).getData(
+          "text/html"
+        );
+        const text = (e.clipboardData || window.clipboardData).getData(
+          "text/plain"
+        );
+        let toInsert = html ? sanitizeHTML(html) : linkify(escapeHTML(text));
+        document.execCommand("insertHTML", false, toInsert);
+      });
+
+      function formatText() {
+        const sanitized = sanitizeHTML(inputArea.innerHTML);
+        const container = document.createElement("div");
+        container.innerHTML = sanitized;
+
+        const paragraphs = domToParagraphs(container);
+
+        let outputHtml = "";
+        let inList = false;
+
+        const closeList = () => {
+          if (inList) {
+            outputHtml += "</ol>";
+            inList = false;
+          }
+        };
+
+        for (const pHtml of paragraphs) {
+          if (paragraphHasNumberOnlyLink(pHtml)) {
+            closeList();
+            outputHtml += "<ol><li>" + pHtml + "</li>";
+            inList = true;
+          } else {
+            if (pHtml.trim() === "") continue;
+            if (inList) {
+              outputHtml += "<li>" + pHtml + "</li>";
+            } else {
+              outputHtml += "<p>" + pHtml + "</p>";
+            }
+          }
+        }
+        closeList();
+
+        document.getElementById("outputText").innerHTML = outputHtml;
+
+        countRepeatedWords(container.textContent || container.innerText || "");
+        extractHNumbers(container);
+      }
+
+      function sanitizeHTML(input) {
+        const allowedTags = new Set([
+          "A",
+          "B",
+          "I",
+          "EM",
+          "STRONG",
+          "U",
+          "BR",
+          "P",
+          "DIV",
+          "SPAN",
+          "UL",
+          "OL",
+          "LI",
+          "SUP",
+          "SUB",
+          "H1",
+          "H2",
+          "H3",
+          "H4",
+          "H5",
+          "H6",
+        ]);
+        const allowedAttrs = { A: new Set(["href", "title", "target", "rel"]) };
+
+        const temp = document.createElement("div");
+        temp.innerHTML = input;
+
+        const walker = document.createTreeWalker(
+          temp,
+          NodeFilter.SHOW_ELEMENT,
+          null
+        );
+        const nodesToRemove = [];
+
+        while (walker.nextNode()) {
+          const el = walker.currentNode;
+          const tag = el.tagName;
+          if (!allowedTags.has(tag)) {
+            nodesToRemove.push(el);
+            continue;
+          }
+          for (const attr of [...el.attributes]) {
+            const name = attr.name.toLowerCase();
+            const value = attr.value;
+            const allowed =
+              allowedAttrs[tag] && allowedAttrs[tag].has(attr.name);
+            const isEvent = name.startsWith("on");
+            if (!allowed || isEvent) {
+              el.removeAttribute(attr.name);
+              continue;
+            }
+            if (tag === "A" && name === "href") {
+              const safe = /^(https?:|mailto:|#)/i.test(value);
+              if (!safe) el.setAttribute("href", "#");
+              el.setAttribute("rel", "noreferrer noopener");
+              if (!el.getAttribute("target"))
+                el.setAttribute("target", "_blank");
+            }
+          }
+        }
+        for (const n of nodesToRemove) {
+          const span = document.createElement("span");
+          span.textContent = n.textContent;
+          n.replaceWith(span);
+        }
+        return temp.innerHTML;
+      }
+
+      function escapeHTML(str) {
+        return str.replace(
+          /[&<>\"]/g,
+          (s) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[s])
+        );
+      }
+
+      function linkify(htmlText) {
+        return htmlText
+          .replace(
+            /(^|\s)(https?:\/\/[^\s<]+[^<.,;:"')\]\s])/g,
+            '$1<a href="$2" target="_blank" rel="noreferrer noopener">$2</a>'
+          )
+          .replace(
+            /(^|\s)(www\.[^\s<]+[^<.,;:"')\]\s])/g,
+            '$1<a href="http://$2" target="_blank" rel="noreferrer noopener">$2</a>'
+          )
+          .replace(/\n/g, "<br>");
+      }
+
+      function domToParagraphs(root) {
+        const blocks = new Set([
+          "P",
+          "DIV",
+          "LI",
+          "UL",
+          "OL",
+          "H1",
+          "H2",
+          "H3",
+          "H4",
+          "H5",
+          "H6",
+          "TABLE",
+          "BLOCKQUOTE",
+        ]);
+        const out = [];
+        let buffer = "";
+
+        function flush() {
+          if (buffer.trim()) {
+            out.push(buffer);
+            buffer = "";
+          }
+        }
+
+        function walk(node) {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            const tag = node.tagName;
+            if (tag === "BR") {
+              out.push(buffer);
+              buffer = "";
+              return;
+            }
+            if (blocks.has(tag)) {
+              flush();
+              out.push(node.outerHTML);
+              return;
+            }
+            buffer += node.outerHTML;
+          } else if (node.nodeType === Node.TEXT_NODE) {
+            buffer += escapeHTML(node.textContent);
+          }
+        }
+
+        root.childNodes.forEach((child) => walk(child));
+        if (buffer.trim()) out.push(buffer);
+        return out
+          .map((s) => (s == null ? "" : s))
+          .filter((s) => s !== undefined);
+      }
+
+      function paragraphHasNumberOnlyLink(pHtml) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = pHtml;
+        const as = tmp.querySelectorAll("a");
+        for (const a of as) {
+          const txt = (a.textContent || "").trim();
+          if (/^\d+$/.test(txt)) return true;
+        }
+        return false;
+      }
+
+      function countRepeatedWords(text) {
+        text = text.replace(/\[H\d{4}\]/g, "");
+        const words = text.toLowerCase().match(/\b\w+\b/g) || [];
+        const wordCounts = {};
+        const hNumberCounts = {};
+        const minLength = parseInt(
+          document.getElementById("minLength").value,
+          10
+        );
+        const minRepetitions = parseInt(
+          document.getElementById("minRepetitions").value,
+          10
+        );
+        const excludeWordsInput = document.getElementById("excludeWords").value;
+        const excludeWords = excludeWordsInput
+          ? excludeWordsInput
+              .split(",")
+              .map((w) => w.trim().toLowerCase())
+              .filter(Boolean)
+          : DEFAULT_EXCLUDE_WORDS;
+
+        for (const word of words) {
+          if (excludeWords.includes(word)) continue;
+          if (word.length >= minLength)
+            wordCounts[word] = (wordCounts[word] || 0) + 1;
+          if (/^h\d+$/.test(word))
+            hNumberCounts[word] = (hNumberCounts[word] || 0) + 1;
+        }
+
+        displayWordList("wordList", wordCounts, minRepetitions);
+        displayWordList("hNumberList", hNumberCounts, minRepetitions);
+      }
+
+      function extractHNumbers(container) {
+        const hNumberList = document.getElementById("hNumberList");
+        hNumberList.innerHTML = "";
+        const anchors = container.querySelectorAll("a");
+        anchors.forEach((a) => {
+          const txt = (a.textContent || "").trim();
+          if (/^h\d+$/i.test(txt)) {
+            const li = document.createElement("li");
+            li.innerHTML = a.outerHTML;
+            hNumberList.appendChild(li);
+          }
+        });
+      }
+
+      function displayWordList(elementId, wordCounts, minRepetitions) {
+        const wordList = document.getElementById(elementId);
+        wordList.innerHTML = "";
+        const sorted = Object.entries(wordCounts)
+          .filter(([, count]) => count >= minRepetitions)
+          .sort((a, b) => b[1] - a[1]);
+        for (const [word, count] of sorted) {
+          const li = document.createElement("li");
+          li.innerHTML = `<span onclick="highlightWord('${word}', this)">${word} (${count})</span>`;
+          wordList.appendChild(li);
+        }
+      }
+
+      function highlightWord(word, element) {
+        let html = document.getElementById("outputText").innerHTML;
+        const regex = new RegExp(`\\b${word}\\b`, "gi");
+        html = html.replace(/<span class="highlight">|<\/span>/g, "");
+        html = html.replace(
+          regex,
+          (m) => `<span class="highlight">${m}</span>`
+        );
+        document.getElementById("outputText").innerHTML = html;
+
+        document
+          .querySelectorAll("#wordList span, #hNumberList span")
+          .forEach((s) => s.classList.remove("selected"));
+        element.classList.add("selected");
+      }
+
+      document.getElementById("excludeWords").value =
+        DEFAULT_EXCLUDE_WORDS.join(",");
+    </script>
+  </body>
+</html>

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Format & Count Words</title>
+    <style>
+        body {
+            display: flex;
+            gap: 20px;
+        }
+        #container {
+            flex: 3;
+        }
+        #sidebar {
+            flex: 1;
+            border-left: 2px solid #ccc;
+            padding-left: 15px;
+        }
+        .highlight {
+            background-color: yellow;
+        }
+        .selected {
+            background-color: lightblue;
+            cursor: pointer;
+        }
+        #sidebar label, #sidebar input {
+            display: block;
+            margin-bottom: 10px; /* Add spacing between input fields */
+        }
+        #formatButton {
+            display: block;
+            margin: 10px auto; /* Center the button horizontally */
+        }
+        #outputText ol {
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+        #outputText li {
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <h3>Enter Text:</h3>
+        <textarea id="inputText" rows="10" cols="100"></textarea>
+        <br />
+        <button id="formatButton" onclick="formatText()">Format Text</button>
+        <h3>Formatted Text:</h3>
+        <div id="outputText"></div>
+    </div>
+    <div id="sidebar">
+        <h3>Repeated Words:</h3>
+        <label for="minLength">Min Word Length:</label>
+        <input type="number" id="minLength" value="3" min="1" max="10" onchange="formatText()" />
+        <label for="minRepetitions">Min Repetitions:</label>
+        <input type="number" id="minRepetitions" value="2" min="1" max="50" onchange="formatText()" />
+        <label for="excludeWords">Exclude Words (comma-separated):</label>
+        <input type="text" id="excludeWords" value="the,thy,and" placeholder="e.g. word1,word2,word3" onchange="formatText()" />
+        <h3>H-Numbers:</h3>
+        <ul id="hNumberList"></ul>
+        <h3>All Words:</h3>
+        <ul id="wordList"></ul>
+    </div>
+    <script>
+        const DEFAULT_EXCLUDE_WORDS = ['the', 'thy', 'and', 'h8799','h8798'];
+
+        function formatText() {
+            let text = document.getElementById("inputText").value;
+
+            // 🔹 Remove [Hxxxx] patterns (uppercase H + 4 digits inside brackets)
+            text = text.replace(/\[H\d{4}\]/g, "");
+
+            // Add spaces around standalone Hxxxx
+            let formattedText = text.replace(/(H\d+)/g, " $1 ").trim(); 
+            
+            // Split text into lines and process for numbered lists
+            let lines = formattedText.split('\n');
+            let outputHtml = '';
+            let inList = false;
+            
+            lines.forEach(line => {
+                line = line.trim();
+                if (line.match(/^\d+\.\s+H\d+/)) { // Check for "number. HXXXX" pattern
+                    if (inList) {
+                        outputHtml += '</ol>'; // Close previous list
+                    }
+                    outputHtml += '<ol start="' + line.match(/^\d+/)[0] + '"><li>' + line.replace(/^\d+\.\s+/, '') + '</li>';
+                    inList = true;
+                } else if (line) {
+                    if (inList) {
+                        outputHtml += '<li>' + line + '</li>';
+                    } else {
+                        outputHtml += '<p>' + line + '</p>';
+                    }
+                }
+            });
+            
+            if (inList) {
+                outputHtml += '</ol>'; // Close the last list
+            }
+            
+            document.getElementById("outputText").innerHTML = outputHtml;
+            countRepeatedWords(formattedText);
+        }
+
+        function countRepeatedWords(text) {
+            let words = text.toLowerCase().match(/\b\w+\b/g); // Extract words
+            let wordCounts = {};
+            let hNumberCounts = {};
+            let minLength = parseInt(document.getElementById("minLength").value, 10);
+            let minRepetitions = parseInt(document.getElementById("minRepetitions").value, 10);
+            let excludeWordsInput = document.getElementById("excludeWords").value;
+            let excludeWords = excludeWordsInput
+                ? excludeWordsInput.split(',').map(word => word.trim().toLowerCase()).filter(word => word.length > 0)
+                : DEFAULT_EXCLUDE_WORDS; // Use default if input is empty
+
+            words.forEach((word) => {
+                if (excludeWords.includes(word)) return; // Skip excluded words
+                if (word.length >= minLength) {
+                    wordCounts[word] = (wordCounts[word] || 0) + 1;
+                }
+                if (/^h\d+$/.test(word)) {
+                    hNumberCounts[word] = (hNumberCounts[word] || 0) + 1;
+                }
+            });
+
+            displayWordList("wordList", wordCounts, minRepetitions);
+            displayWordList("hNumberList", hNumberCounts, minRepetitions);
+        }
+
+        function displayWordList(elementId, wordCounts, minRepetitions) {
+            let wordList = document.getElementById(elementId);
+            wordList.innerHTML = ""; // Clear previous results
+            let sortedWords = Object.entries(wordCounts)
+                .filter(([word, count]) => count >= minRepetitions) // Only words repeated at least minRepetitions
+                .sort((a, b) => b[1] - a[1]); // Sort by frequency (highest first)
+
+            sortedWords.forEach(([word, count]) => {
+                let listItem = document.createElement("li");
+                listItem.innerHTML = `<span onclick="highlightWord('${word}', this)">${word} (${count})</span>`;
+                wordList.appendChild(listItem);
+            });
+        }
+
+        function highlightWord(word, element) {
+            let outputText = document.getElementById("outputText").innerHTML;
+            let regex = new RegExp(`\\b${word}\\b`, "gi");
+            // Remove previous highlights
+            outputText = outputText.replace(/<span class="highlight">|<\/span>/g, "");
+            outputText = outputText.replace(regex, `<span class="highlight">${word}</span>`);
+            document.getElementById("outputText").innerHTML = outputText;
+
+            // Remove previous selection in sidebar
+            document.querySelectorAll("#wordList span, #hNumberList span").forEach((span) => {
+                span.classList.remove("selected");
+            });
+
+            // Highlight the selected word in sidebar
+            element.classList.add("selected");
+        }
+
+        // Set default exclude words on page load
+        document.getElementById("excludeWords").value = DEFAULT_EXCLUDE_WORDS.join(',');
+    </script>
+</body>
+</html>

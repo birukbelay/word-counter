@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Format & Count Words (Preserve Links)</title>
+  <style>
+    :root { --border:#ccc; --muted:#777; --jump:#ffb300; --jump-bg:#fff3cd; --alt-highlight:lightgreen; }
+    html { scroll-behavior: smooth; }
+    body { display:flex; gap:20px; font-family:system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    #container { flex:3; }
+    #sidebar { flex:1; border-left:2px solid var(--border); padding-left:15px; }
+    .highlight { background-color: yellow; }
+    .alt-highlight { background-color: var(--alt-highlight); }
+    .selected { background-color: lightblue; cursor: pointer; }
+    #sidebar label, #sidebar input { display:block; margin-bottom:10px; }
+    #formatButton { display:block; margin:10px 0; padding:8px 12px; font-size:16px; cursor:pointer; }
+    #outputText ol { margin:10px 0; padding-left:20px; }
+    #outputText li { margin-bottom:5px; }
+
+    #inputArea { min-height: 180px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; outline: none; white-space: pre-wrap; }
+    #inputArea:empty:before { content: attr(data-placeholder); color: var(--muted); }
+
+    .jump-highlight { outline: 2px solid var(--jump); background: var(--jump-bg); border-radius: 4px; transition: background 1.2s ease; }
+    #hNumberList button { border: 1px solid var(--border); background: #f6f6f6; border-radius: 6px; padding: 4px 8px; cursor: pointer; width: 100%; text-align: left; margin-bottom: 6px; }
+    #toggleInputButton { margin-bottom: 10px; padding:6px 10px; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <button id="toggleInputButton" onclick="toggleInputArea()">Hide / Show Input Area</button>
+    <h3>Enter / Paste Text (links preserved):</h3>
+    <div id="inputArea" contenteditable="true" data-placeholder="Paste rich text here (Ctrl/Cmd+V). Links will be kept."></div>
+    <br />
+    <button id="formatButton" onclick="formatText()">Format Text</button>
+    <h3>Formatted Text:</h3>
+    <div id="outputText"></div>
+  </div>
+  <div id="sidebar">
+    <h3>Repeated Words:</h3>
+    <label for="minLength">Min Word Length:</label>
+    <input type="number" id="minLength" value="3" min="1" max="10" onchange="formatText()" />
+    <label for="minRepetitions">Min Repetitions:</label>
+    <input type="number" id="minRepetitions" value="2" min="1" max="50" onchange="formatText()" />
+    <label for="excludeWords">Excl
